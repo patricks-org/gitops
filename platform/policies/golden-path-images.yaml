@@ -8,7 +8,9 @@
 #      from github.com/patricks-org/<name>. Namespaces here are per environment and shared by
 #      apps, so this is what stops app B's (validly signed) image running in app A's slot
 #      (pipeline-lab ADR 0016);
-#   4. in prod only: that provenance must say the build ran from refs/heads/main. PR images
+#   4. in prod only: that provenance must say the build ran on main or in main's merge queue
+#      (refs/heads/gh-readonly-queue/main/...): with build-once, the queue build is the release
+#      and main is fast-forwarded to exactly that commit (pipeline-lab ADR 0018). PR images
 #      are signed by the same golden path (they feed previews), so identity alone would let a
 #      PR build reach prod; the source ref closes that gap.
 # Tags are resolved and pinned to digests at admission (mutateDigest), so a preview's
@@ -85,6 +87,7 @@ spec:
     - expression: >-
         request.namespace != 'prod' ||
         images.containers.map(image,
-          extractPayload(image, attestations.provenance).predicate.buildDefinition.externalParameters.workflow.ref == 'refs/heads/main'
+          extractPayload(image, attestations.provenance).predicate.buildDefinition.externalParameters.workflow.ref == 'refs/heads/main' ||
+          extractPayload(image, attestations.provenance).predicate.buildDefinition.externalParameters.workflow.ref.startsWith('refs/heads/gh-readonly-queue/main/')
         ).all(ok, ok)
-      message: prod only runs images built from refs/heads/main (this one was built from a PR or another branch).
+      message: prod only runs images built from main or its merge queue (this one was built from a PR or another branch).
