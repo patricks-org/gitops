@@ -1,0 +1,41 @@
+# One Application per app and long-lived environment: apps/<app>/overlays/{dev,stage,prod}
+# -> Application <app>-<env> in namespace <env>. Adding an app = adding a directory.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/patricks-org/gitops.git
+        revision: main
+        directories:
+          - path: apps/*/overlays/*
+          - path: apps/*/overlays/preview
+            exclude: true
+  template:
+    metadata:
+      name: '{{ index .path.segments 1 }}-{{ .path.basename }}'
+      labels:
+        app.kubernetes.io/part-of: '{{ index .path.segments 1 }}'
+        app.kubernetes.io/environment: '{{ .path.basename }}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/patricks-org/gitops.git
+        targetRevision: main
+        path: '{{ .path.path }}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .path.basename }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

@@ -1,0 +1,50 @@
+# PR preview environments (M7). Polls GitHub for open PRs on sample-java-app1 labelled
+# `preview` and deploys each PR's image (tag pr-<n>-<head_sha>, pushed by the golden path)
+# into its own namespace. When the PR closes or the label is removed, the Application is
+# deleted and its finalizer prunes the Namespace.
+#
+# No token: anonymous GitHub API = 60 requests/hour per source IP, shared with anything else
+# on this machine's IP. One poll per 300s = 12/h. Escape hatch: a read-only fine-grained token
+# in a Secret, referenced via github.tokenRef.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: previews
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - pullRequest:
+        github:
+          owner: patricks-org
+          repo: sample-java-app1
+          labels:
+            - preview
+        requeueAfterSeconds: 300
+  template:
+    metadata:
+      name: 'sample-java-app1-pr-{{ .number }}'
+      labels:
+        app.kubernetes.io/part-of: sample-java-app1
+        app.kubernetes.io/environment: preview
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/patricks-org/gitops.git
+        targetRevision: main
+        path: apps/sample-java-app1/overlays/preview
+        kustomize:
+          namespace: 'preview-pr-{{ .number }}'
+          images:
+            - 'ghcr.io/patricks-org/sample-java-app1:pr-{{ .number }}-{{ .head_sha }}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'preview-pr-{{ .number }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        # No CreateNamespace: the overlay manages the Namespace so it is pruned on teardown.
