@@ -1,0 +1,146 @@
+# Promote an app's image digest from one environment to the next by opening a PR.
+# The same digest moves dev -> stage -> prod; nothing is rebuilt. Merging the PR is the
+# deployment (Argo CD polls main); reverting it is the rollback.
+#
+# Idempotent: if the target already runs the source digest it exits cleanly; otherwise it
+# (re)uses the branch promote/<app>-<to>, so re-running updates the same PR.
+#
+# Gotcha: the PR is created with GITHUB_TOKEN, so it does not trigger validate.yml (GitHub
+# suppresses workflow runs for GITHUB_TOKEN events). See README for the options.
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App directory under apps/
+        type: string
+        default: sample-java-app1
+        required: true
+      from:
+        description: Source environment
+        type: choice
+        options: [dev, stage]
+        default: dev
+      to:
+        description: Target environment
+        type: choice
+        options: [stage, prod]
+        default: stage
+
+permissions: {}
+
+concurrency:
+  group: promote-${{ inputs.app }}-${{ inputs.to }}
+  cancel-in-progress: false
+
+env:
+  # yq v4.54.3 linux/amd64, verified against the release's `checksums` file. Pinned instead of
+  # using the runner's preinstalled yq, whose version changes with the runner image.
+  YQ_VERSION: v4.54.3
+  YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+
+jobs:
+  promote:
+    name: promote ${{ inputs.app }} ${{ inputs.from }} -> ${{ inputs.to }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # push the promote/<app>-<to> branch
+      pull-requests: write   # open the PR
+    env:
+      APP: ${{ inputs.app }}
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+    steps:
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          if [[ ! "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::app '$APP' is not a valid app name (lowercase letters, digits, dashes)"; exit 1
+          fi
+          case "$FROM->$TO" in
+            "dev->stage"|"stage->prod") ;;
+            *) echo "::error::Promotion must be one step: dev->stage or stage->prod (got $FROM->$TO)"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          # Credentials stay in this job's checkout to push the promote branch.
+          persist-credentials: true
+
+      - name: Install yq (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -fsSLo "$RUNNER_TEMP/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          echo "${YQ_SHA256}  $RUNNER_TEMP/yq" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/yq"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Read digests
+        id: digests
+        run: |
+          set -euo pipefail
+          src="apps/$APP/overlays/$FROM/kustomization.yaml"
+          dst="apps/$APP/overlays/$TO/kustomization.yaml"
+          for f in "$src" "$dst"; do
+            [[ -f "$f" ]] || { echo "::error::$f not found; does apps/$APP exist with a $FROM and $TO overlay?"; exit 1; }
+          done
+          export IMAGE="ghcr.io/patricks-org/$APP"
+          q='.images[] | select(.name == strenv(IMAGE)) | .digest'
+          src_digest="$(yq "$q" "$src")"
+          dst_digest="$(yq "$q" "$dst")"
+          if [[ ! "$src_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error file=$src::No valid digest for $IMAGE in $src (got '$src_digest')"; exit 1
+          fi
+          echo "$FROM: $src_digest"
+          echo "$TO:   $dst_digest"
+          {
+            echo "src_digest=$src_digest"
+            echo "dst_digest=$dst_digest"
+            echo "dst_file=$dst"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Nothing to promote
+        if: steps.digests.outputs.src_digest == steps.digests.outputs.dst_digest
+        run: echo "::notice::$TO already runs the $FROM digest; nothing to promote."
+
+      - name: Open or update promotion PR
+        if: steps.digests.outputs.src_digest != steps.digests.outputs.dst_digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC_DIGEST: ${{ steps.digests.outputs.src_digest }}
+          DST_DIGEST: ${{ steps.digests.outputs.dst_digest }}
+          DST_FILE: ${{ steps.digests.outputs.dst_file }}
+        run: |
+          set -euo pipefail
+          branch="promote/$APP-$TO"
+          export IMAGE="ghcr.io/patricks-org/$APP"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$branch"
+          yq -i '(.images[] | select(.name == strenv(IMAGE)) | .digest) = strenv(SRC_DIGEST)' "$DST_FILE"
+          git add "$DST_FILE"
+          git commit -m "Promote $APP to $TO: ${SRC_DIGEST:7:12}" \
+                     -m "Copies the $FROM digest to $TO." \
+                     -m "$IMAGE@$SRC_DIGEST"
+          git push --force origin "$branch"
+
+          title="Promote $APP $FROM -> $TO (${SRC_DIGEST:7:12})"
+          bt='`'
+          body="Promotes ${bt}${APP}${bt} from **${FROM}** to **${TO}**.
+
+          | | digest |
+          |---|---|
+          | ${TO} (before) | ${bt}${DST_DIGEST:-none}${bt} |
+          | ${TO} (after) | ${bt}${SRC_DIGEST}${bt} |
+
+          Same digest as ${FROM}; nothing is rebuilt. Roll back by reverting this PR."
+          existing="$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" --title "$title" --body "$body"
+            echo "::notice::Updated PR #$existing"
+          else
+            gh pr create --base main --head "$branch" --title "$title" --body "$body"
+          fi

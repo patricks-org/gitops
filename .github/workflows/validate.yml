@@ -1,0 +1,86 @@
+# Validates every change to the gitops repo: each overlay must render with kustomize and the
+# result must pass kubeconform; Argo CD objects are checked against the CRDs-catalog schemas;
+# workflows are linted with actionlint. All tools run as digest-pinned containers, so nothing
+# depends on what happens to be preinstalled on the runner.
+#
+# Gotcha: PRs opened by promote.yml use GITHUB_TOKEN, and events created with GITHUB_TOKEN do
+# not trigger workflows, so this check does not run on them automatically (see README).
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KUSTOMIZE_IMAGE: registry.k8s.io/kustomize/kustomize:v5.8.3@sha256:429eda4a1c76a7de458d0c4ca3ded9b5d764899ff6bdaeccc1d98b1b6ee873e4
+  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+  CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+
+jobs:
+  manifests:
+    name: manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Render and validate overlays
+        run: |
+          set -euo pipefail
+          status=0
+          for dir in apps/*/overlays/*/; do
+            echo "::group::${dir}"
+            if ! docker run --rm -v "$PWD:/work:ro" -w /work "$KUSTOMIZE_IMAGE" build "$dir" \
+                 | docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -; then
+              echo "::error file=${dir}kustomization.yaml::${dir} does not render to valid Kubernetes manifests"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Validate Argo CD objects
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -w /work "$KUBECONFORM_IMAGE" \
+            -strict -summary \
+            -schema-location default -schema-location "$CRD_SCHEMAS" \
+            argocd/
+
+      - name: Validate platform policies
+        # Kyverno CRD schemas may lag a new Kyverno release; missing schemas are reported, not fatal.
+        run: |
+          if compgen -G 'platform/policies/*.yaml' > /dev/null; then
+            docker run --rm -v "$PWD:/work:ro" -w /work "$KUBECONFORM_IMAGE" \
+              -strict -summary -ignore-missing-schemas \
+              -schema-location default -schema-location "$CRD_SCHEMAS" \
+              platform/policies/
+          else
+            echo "No policy files yet."
+          fi
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            -color
