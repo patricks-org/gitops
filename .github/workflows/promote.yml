@@ -5,8 +5,9 @@
 # Idempotent: if the target already runs the source digest it exits cleanly; otherwise it
 # (re)uses the branch promote/<app>-<to>, so re-running updates the same PR.
 #
-# Gotcha: the PR is created with GITHUB_TOKEN, so it does not trigger validate.yml (GitHub
-# suppresses workflow runs for GITHUB_TOKEN events). See README for the options.
+# Writes go through the gitops GitHub App (org variable GITOPS_APP_CLIENT_ID, secret
+# GITOPS_APP_PRIVATE_KEY), not GITHUB_TOKEN: the org doesn't let Actions open PRs, and a PR
+# opened with GITHUB_TOKEN would not trigger validate.yml anyway (no recursive runs).
 name: promote
 
 on:
@@ -46,8 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write        # push the promote/<app>-<to> branch
-      pull-requests: write   # open the PR
+      contents: read   # writes use the App token below
     env:
       APP: ${{ inputs.app }}
       FROM: ${{ inputs.from }}
@@ -64,9 +64,19 @@ jobs:
             *) echo "::error::Promotion must be one step: dev->stage or stage->prod (got $FROM->$TO)"; exit 1 ;;
           esac
 
+      - name: Mint App token (contents + pull requests on this repo only)
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          token: ${{ steps.token.outputs.token }}
           # Credentials stay in this job's checkout to push the promote branch.
           persist-credentials: true
 
@@ -109,7 +119,8 @@ jobs:
       - name: Open or update promotion PR
         if: steps.digests.outputs.src_digest != steps.digests.outputs.dst_digest
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SLUG: ${{ steps.token.outputs.app-slug }}
           SRC_DIGEST: ${{ steps.digests.outputs.src_digest }}
           DST_DIGEST: ${{ steps.digests.outputs.dst_digest }}
           DST_FILE: ${{ steps.digests.outputs.dst_file }}
@@ -117,8 +128,8 @@ jobs:
           set -euo pipefail
           branch="promote/$APP-$TO"
           export IMAGE="ghcr.io/patricks-org/$APP"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${SLUG}[bot]@users.noreply.github.com"
           git switch -C "$branch"
           yq -i '(.images[] | select(.name == strenv(IMAGE)) | .digest) = strenv(SRC_DIGEST)' "$DST_FILE"
           git add "$DST_FILE"

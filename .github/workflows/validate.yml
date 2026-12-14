@@ -3,8 +3,8 @@
 # workflows are linted with actionlint. All tools run as digest-pinned containers, so nothing
 # depends on what happens to be preinstalled on the runner.
 #
-# Gotcha: PRs opened by promote.yml use GITHUB_TOKEN, and events created with GITHUB_TOKEN do
-# not trigger workflows, so this check does not run on them automatically (see README).
+# Bump and promote PRs are opened with the gitops GitHub App's token, so this check runs on
+# them (events created with GITHUB_TOKEN would not trigger it).
 name: validate
 
 on:

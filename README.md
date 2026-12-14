@@ -37,9 +37,10 @@ Images are identified by digest only, never by tag, and are built once:
 **Rollback** is `git revert` of the promotion commit (or "Revert" on the merged PR) and merging
 that. Argo CD puts the previous digest back; nothing is rebuilt or re-pushed.
 
-Gotcha: the promote PR is opened with `GITHUB_TOKEN`, and GitHub does not start workflows for
-events created by `GITHUB_TOKEN`, so `validate` does not run on it by itself. Close and reopen
-the PR (or push to it) to trigger it, or switch the workflow to a GitHub App token.
+Bump and promote PRs are opened by the gitops GitHub App (org variable `GITOPS_APP_CLIENT_ID`,
+secret `GITOPS_APP_PRIVATE_KEY`). Two reasons: the org doesn't allow Actions to create PRs with
+`GITHUB_TOKEN`, and events created with `GITHUB_TOKEN` never start workflows, so `validate`
+would silently not run on them.
 
 ## PR previews
 
