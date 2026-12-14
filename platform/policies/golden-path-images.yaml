@@ -10,7 +10,8 @@
 # Tags are resolved and pinned to digests at admission (mutateDigest), so a preview's
 # pr-<n>-<sha> tag runs as the digest that was verified.
 #
-# Rollout: Audit first (violations land in PolicyReports), then Deny (pipeline-lab ADR 0013).
+# Rollout: ran in Audit first (violations in PolicyReports), now Deny (pipeline-lab ADR 0014).
+# Rollbacks must target a digest that still passes, or the new pods are rejected.
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
 metadata:
@@ -21,7 +22,7 @@ metadata:
       Images in app namespaces must be signed by patricks-org/platform-pipelines
       java-service.yml@refs/tags/vN and carry its SLSA provenance; prod also requires main.
 spec:
-  validationActions: [Audit]
+  validationActions: [Deny]
   failurePolicy: Fail
   webhookConfiguration:
     timeoutSeconds: 20
