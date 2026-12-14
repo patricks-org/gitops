@@ -1,0 +1,14 @@
+# PR preview overlay. No image digest here: the previews ApplicationSet sets the image per PR
+# (spec.source.kustomize.images -> ghcr.io/patricks-org/sample-java-app1:pr-<n>-<head_sha>)
+# and the namespace (spec.source.kustomize.namespace -> preview-pr-<n>, which also renames the
+# Namespace object below). Rendering this directory alone gives namespace "preview" and the
+# untagged image; that is expected.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: preview
+resources:
+  - ../../base
+  - namespace.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/environment: preview

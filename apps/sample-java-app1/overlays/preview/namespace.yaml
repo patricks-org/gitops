@@ -1,0 +1,10 @@
+# The preview Application manages its own Namespace, so deleting the Application (when the PR
+# closes or loses the `preview` label) prunes the Namespace too. Argo's CreateNamespace=true
+# would leave it behind. The placeholder name is rewritten by kustomize's namespace transformer
+# (the ApplicationSet sets spec.source.kustomize.namespace: preview-pr-<n>).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: preview
+  labels:
+    app.kubernetes.io/environment: preview

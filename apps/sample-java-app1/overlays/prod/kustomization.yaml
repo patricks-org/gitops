@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prod
+resources:
+  - ../../base
+labels:
+  - pairs:
+      app.kubernetes.io/environment: prod
+replicas:
+  - name: sample-java-app1
+    count: 2
+images:
+  # Promotion = a PR that changes only this digest (dev: bump from app main; stage/prod: promote.yml).
+  - name: ghcr.io/patricks-org/sample-java-app1
+    digest: sha256:f27b874e58b2a25fb670db627c65480035a68dd1d4d76927eb5f2a350150ce57
