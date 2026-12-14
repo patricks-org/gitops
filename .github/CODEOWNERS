@@ -1,0 +1,16 @@
+# Who must approve changes that a CI bot may propose but must not apply on its own
+# (pipeline-lab ADR 0017). The ruleset on main requires code-owner review, so a PR touching
+# these paths needs an approval from an owner other than its author.
+#
+# Not owned on purpose: apps/*/overlays/dev/ (continuous deployment: the gitops App
+# merges dev bumps once `validate` passes) and apps/*/base/ (rolled out through dev first).
+
+# Production
+/apps/*/overlays/prod/    @patrickbaldridge
+
+# What may run, and how things deploy
+/platform/                @patrickbaldridge
+/argocd/                  @patrickbaldridge
+
+# The rules themselves
+/.github/                 @patrickbaldridge
