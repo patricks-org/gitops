@@ -4,7 +4,11 @@
 #   1. carry a cosign keyless signature whose Fulcio certificate names the platform reusable
 #      workflow (java-service.yml at a vN tag), issued by GitHub Actions OIDC;
 #   2. carry a SLSA v1 build provenance attestation signed by the same identity;
-#   3. in prod only: that provenance must say the build ran from refs/heads/main. PR images
+#   3. come from the repo it is named after: ghcr.io/patricks-org/<name> must have provenance
+#      from github.com/patricks-org/<name>. Namespaces here are per environment and shared by
+#      apps, so this is what stops app B's (validly signed) image running in app A's slot
+#      (pipeline-lab ADR 0016);
+#   4. in prod only: that provenance must say the build ran from refs/heads/main. PR images
 #      are signed by the same golden path (they feed previews), so identity alone would let a
 #      PR build reach prod; the source ref closes that gap.
 # Tags are resolved and pinned to digests at admission (mutateDigest), so a preview's
@@ -70,6 +74,14 @@ spec:
     - expression: >-
         images.containers.map(image, verifyAttestationSignatures(image, attestations.provenance, [attestors.goldenpath])).all(n, n > 0)
       message: Image has no SLSA build provenance signed by the platform golden path.
+    # Payloads can only be read after verifyAttestationSignatures (above) in the same evaluation.
+    - expression: >-
+        images.containers.all(image,
+          extractPayload(image, attestations.provenance).predicate.buildDefinition.externalParameters.workflow.repository ==
+            'https://github.com/patricks-org/' + image.split('@')[0].split('/')[2].split(':')[0])
+      message: >-
+        Image ghcr.io/patricks-org/<name> must be built from github.com/patricks-org/<name>; this one's
+        provenance names another repository.
     - expression: >-
         request.namespace != 'prod' ||
         images.containers.map(image,
