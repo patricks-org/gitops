@@ -1,0 +1,72 @@
+# PR previews (preview-pr-*): the same golden-path checks as golden-path-images (signature,
+# SLSA provenance, image name bound to its source repo), without the prod-only main rule, and
+# failing open on evaluation errors. Kept as a separate policy so dev/stage/prod stay closed.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: golden-path-previews
+  annotations:
+    policies.kyverno.io/title: Golden-path images only (previews)
+    policies.kyverno.io/description: >-
+      Images in PR preview namespaces must be signed by patricks-org/platform-pipelines
+      java-service.yml@refs/tags/vN, carry its SLSA provenance and come from the repo they're named after.
+spec:
+  validationActions: [Deny]
+  # Previews fail open: an outage of Kyverno or GHCR must not block a PR preview, and nothing
+  # in a preview namespace is production. Verification failures still deny; only "couldn't
+  # evaluate" admits (pipeline-lab ADR 0019).
+  failurePolicy: Ignore
+  webhookConfiguration:
+    timeoutSeconds: 20
+  # Pods only. Validating Deployments too (autogen) would make Kyverno rewrite the preview
+  # Deployment's tag to a digest, which Argo CD then sees as drift and reverts, forever.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    - name: app-namespaces
+      expression: >-
+        request.namespace.startsWith('preview-pr-')
+  # Every image, not just ghcr.io/patricks-org/*: an off-path image must fail, not be ignored.
+  matchImageReferences:
+    - glob: '*'
+  validationConfigurations:
+    mutateDigest: true
+    verifyDigest: true
+    required: true
+  attestors:
+    - name: goldenpath
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/patricks-org/platform-pipelines/\.github/workflows/java-service\.yml@refs/tags/v[0-9]+$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  attestations:
+    - name: provenance
+      intoto:
+        type: https://slsa.dev/provenance/v1
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.goldenpath])).all(n, n > 0)
+      message: >-
+        Image is not signed by the platform golden path
+        (patricks-org/platform-pipelines java-service.yml@refs/tags/vN). Build it through the golden path.
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.provenance, [attestors.goldenpath])).all(n, n > 0)
+      message: Image has no SLSA build provenance signed by the platform golden path.
+    # Payloads can only be read after verifyAttestationSignatures (above) in the same evaluation.
+    - expression: >-
+        images.containers.all(image,
+          extractPayload(image, attestations.provenance).predicate.buildDefinition.externalParameters.workflow.repository ==
+            'https://github.com/patricks-org/' + image.split('@')[0].split('/')[2].split(':')[0])
+      message: >-
+        Image ghcr.io/patricks-org/<name> must be built from github.com/patricks-org/<name>; this one's
+        provenance names another repository.
