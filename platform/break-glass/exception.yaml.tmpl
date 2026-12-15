@@ -1,0 +1,36 @@
+# Break-glass exception for golden-path-images (pipeline-lab ADR 0019). NOT synced by Argo CD
+# (the .tmpl suffix, and this directory is outside platform/policies). A cluster admin fills
+# it in and applies it; Kyverno only honours exceptions in the policy-exceptions namespace.
+#
+#   sed -e "s|\${TICKET}|inc-1234|g" -e "s|\${NS}|prod|g" \
+#       -e "s|\${IMAGE}|registry.example/fix@sha256:...|g" \
+#       -e "s|\${EXPIRES}|$(date -u -v+4H +%Y-%m-%dT%H:%M:%SZ)|g" \   # GNU date: -d '+4 hours'
+#       exception.yaml.tmpl | kubectl apply -f -
+#
+# Scope it as tightly as the incident allows: one namespace, the exact image(s) by digest, and
+# only pods that carry the ticket label. It expires on its own; the follow-up is a PR that
+# either fixes the image's provenance or records why the exception had to exist.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: break-glass-${TICKET}
+  namespace: policy-exceptions
+  labels:
+    pipeline-lab/break-glass: "true"
+  annotations:
+    pipeline-lab/ticket: "${TICKET}"
+spec:
+  expiresAt: "${EXPIRES}"
+  reportResult: pass   # still visible in PolicyReports (result pass, with this exception named)
+  policyRefs:
+    - name: golden-path-images
+      kind: ImageValidatingPolicy
+  # Scoping lives in matchConditions: the spec's `images` field didn't match the way its name
+  # suggests in Kyverno 1.20 (no exception applied with it set), so the image is pinned here.
+  matchConditions:
+    - name: scoped
+      expression: >-
+        request.namespace == '${NS}' &&
+        has(object.metadata.labels) &&
+        object.metadata.labels[?'pipeline-lab/break-glass'].orValue('') == '${TICKET}' &&
+        object.spec.containers.all(c, c.image == '${IMAGE}')

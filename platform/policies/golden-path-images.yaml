@@ -1,6 +1,6 @@
 # Only images built and signed by the platform golden path may run in the app namespaces.
 #
-# Every container image in dev, stage, prod and preview-pr-* must:
+# Every container image in dev, stage and prod must (previews: golden-path-previews.yaml):
 #   1. carry a cosign keyless signature whose Fulcio certificate names the platform reusable
 #      workflow (java-service.yml at a vN tag), issued by GitHub Actions OIDC;
 #   2. carry a SLSA v1 build provenance attestation signed by the same identity;
@@ -29,6 +29,10 @@ metadata:
       java-service.yml@refs/tags/vN and carry its SLSA provenance; prod also requires main.
 spec:
   validationActions: [Deny]
+  # Fail closed: if Kyverno can't be reached or can't evaluate (e.g. GHCR down, so referrers
+  # can't be fetched), no pod starts here. Rekor is NOT a runtime dependency: cosign v3 bundles
+  # carry their inclusion proof (verified with the Rekor URL pointed at a dead host). Break-glass:
+  # platform/break-glass/ (ADR 0019).
   failurePolicy: Fail
   webhookConfiguration:
     timeoutSeconds: 20
@@ -46,7 +50,7 @@ spec:
   matchConditions:
     - name: app-namespaces
       expression: >-
-        request.namespace in ['dev', 'stage', 'prod'] || request.namespace.startsWith('preview-pr-')
+        request.namespace in ['dev', 'stage', 'prod']
   # Every image, not just ghcr.io/patricks-org/*: an off-path image must fail, not be ignored.
   matchImageReferences:
     - glob: '*'
