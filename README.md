@@ -37,8 +37,10 @@ Images are identified by digest only, never by tag, and are built once:
 **Rollback** is `git revert` of the promotion commit (or "Revert" on the merged PR) and merging
 that. Argo CD puts the previous digest back; nothing is rebuilt or re-pushed.
 
-Bump and promote PRs are opened by the gitops GitHub App (org variable `GITOPS_APP_CLIENT_ID`,
-secret `GITOPS_APP_PRIVATE_KEY`). Two reasons: the org doesn't allow Actions to create PRs with
+Bump and promote PRs are opened by the gitops GitHub App (org variable `GITOPS_APP_CLIENT_ID`).
+Its private key is never a repo or org secret: it is `GITOPS_APP_PRIVATE_KEY` in a main-only
+environment, `gitops-bump` in each app repo and `gitops-promote` here, so no branch workflow can
+read it (pipeline-lab ADR 0020). Why an App at all? Two reasons: the org doesn't allow Actions to create PRs with
 `GITHUB_TOKEN`, and events created with `GITHUB_TOKEN` never start workflows, so `validate`
 would silently not run on them.
 
