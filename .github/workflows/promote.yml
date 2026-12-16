@@ -5,9 +5,12 @@
 # Idempotent: if the target already runs the source digest it exits cleanly; otherwise it
 # (re)uses the branch promote/<app>-<to>, so re-running updates the same PR.
 #
-# Writes go through the gitops GitHub App (org variable GITOPS_APP_CLIENT_ID, secret
-# GITOPS_APP_PRIVATE_KEY), not GITHUB_TOKEN: the org doesn't let Actions open PRs, and a PR
-# opened with GITHUB_TOKEN would not trigger validate.yml anyway (no recursive runs).
+# Writes go through the gitops GitHub App (org variable GITOPS_APP_CLIENT_ID), not GITHUB_TOKEN:
+# the org doesn't let Actions open PRs, and a PR opened with GITHUB_TOKEN would not trigger
+# validate.yml anyway (no recursive runs). The App's private key is the secret
+# GITOPS_APP_PRIVATE_KEY of the `gitops-promote` environment, which only main may enter
+# (pipeline-lab ADR 0020): a dispatch from another branch, or a workflow pushed on one, can't
+# read it.
 name: promote
 
 on:
@@ -46,6 +49,8 @@ jobs:
     name: promote ${{ inputs.app }} ${{ inputs.from }} -> ${{ inputs.to }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Holds the App key; deployment branches: main only.
+    environment: gitops-promote
     permissions:
       contents: read   # writes use the App token below
     env:
