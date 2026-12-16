@@ -12,4 +12,4 @@ replicas:
 images:
   # Promotion = a PR that changes only this digest (dev: bump from app main; stage/prod: promote.yml).
   - name: ghcr.io/patricks-org/sample-java-app1
-    digest: sha256:9ca9ebfbcaed574fdb4ce103061cd8c58697018efaec1c7f6be39e99069c01de
+    digest: sha256:d50fa6591e75628d1f612e17ec39b5623ec798e1f37597c437a9b6e60f922044
